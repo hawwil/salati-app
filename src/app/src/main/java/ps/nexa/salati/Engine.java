@@ -151,14 +151,70 @@ public final class Engine {
                 : PrayCalc.compute(ymd[0], ymd[1], ymd[2], loc.optDouble("lat"), loc.optDouble("lng"), tzH,
                 method, hanafi, ishaOverride);
         JSONObject off = set.optJSONObject("off");
+        org.json.JSONArray table = gaza ? gazaDays(c).optJSONArray(dayStr(day)) : null;
         long[] r = new long[6];
         for (int i = 0; i < 6; i++) {
             long mins = gaza ? (long) Math.floor(h[i] * 60 + PrayCalc.GAZA_SEC[i] / 60.0) : Math.round(h[i] * 60);
+            if (gaza && table != null && table.length() == 6) mins = table.optLong(i, mins);   // the mosques' printed calendar, when we have that day
             if (off != null) mins += off.optInt(OFF[i], 0);
             r[i] = day * DAY + mins * MIN - Math.round(tzH * 3600000);
         }
         cache.put(day, r);
         return r;
+    }
+
+    /* ---------- the Gaza printed calendar (إمساكية), day by day ---------- */
+    static final String GAZA_FILE = "gaza.json", GAZA_URL = "https://salati.nexa-ps.com/gaza.json";
+    private static volatile JSONObject gazaDays;
+
+    /** {"2026-11-11":[fajr,sunrise,dhuhr,asr,maghrib,isha] in minutes of the day, …}: the newest download over the copy shipped in the app */
+    static JSONObject gazaDays(Context c) {
+        JSONObject g = gazaDays;
+        if (g != null) return g;
+        g = new JSONObject();
+        for (int k = 0; k < 2; k++) {
+            try (java.io.InputStream in = k == 0 ? c.getAssets().open(GAZA_FILE) : new java.io.FileInputStream(new java.io.File(c.getFilesDir(), GAZA_FILE))) {
+                JSONObject d = new JSONObject(new String(readAll(in), "UTF-8")).optJSONObject("days");
+                if (d != null) for (java.util.Iterator<String> it = d.keys(); it.hasNext(); ) { String key = it.next(); g.put(key, d.get(key)); }
+            } catch (Exception ignored) { }
+        }
+        gazaDays = g;
+        return g;
+    }
+
+    private static byte[] readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        byte[] b = new byte[8192]; int n;
+        while ((n = in.read(b)) > 0) o.write(b, 0, n);
+        return o.toByteArray();
+    }
+
+    /** download a newer calendar (at most twice a day); true when the times changed */
+    static boolean fetchGaza(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("gaza", Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        if (now - p.getLong("at", 0) < 12 * 3600000L) return false;
+        java.net.HttpURLConnection h = null;
+        try {
+            h = (java.net.HttpURLConnection) new java.net.URL(GAZA_URL).openConnection();
+            h.setConnectTimeout(8000); h.setReadTimeout(8000); h.setUseCaches(false);
+            if (h.getResponseCode() != 200) return false;
+            String body = new String(readAll(h.getInputStream()), "UTF-8");
+            JSONObject d = new JSONObject(body).optJSONObject("days");
+            if (d == null || d.length() == 0) return false;
+            p.edit().putLong("at", now).apply();
+            java.io.File f = new java.io.File(c.getFilesDir(), GAZA_FILE);
+            String old = null;
+            if (f.exists()) try (java.io.InputStream in = new java.io.FileInputStream(f)) { old = new String(readAll(in), "UTF-8"); }
+            if (body.equals(old)) return false;
+            try (java.io.FileOutputStream o = new java.io.FileOutputStream(f)) { o.write(body.getBytes("UTF-8")); }
+            gazaDays = null;
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (h != null) h.disconnect();
+        }
     }
 
     private static boolean isRamadan(long ms) {

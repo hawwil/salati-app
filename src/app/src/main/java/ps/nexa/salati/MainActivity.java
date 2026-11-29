@@ -157,6 +157,12 @@ public class MainActivity extends Activity {
         live = new WeakReference<>(this);
         new Thread(() -> {
             try { new Engine(this).refresh(false, false); } catch (Throwable ignored) { }
+            try {
+                if (Engine.fetchGaza(this)) {   // a newer Gaza calendar arrived: recompute and redraw
+                    new Engine(this).refresh(false, false);
+                    js("window.onResumeApp && onResumeApp()");
+                }
+            } catch (Throwable ignored) { }
         }).start();
         js("window.onResumeApp && onResumeApp()");
     }
